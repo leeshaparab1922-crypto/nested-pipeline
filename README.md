@@ -1,271 +1,118 @@
-# nested-conditional-home-assistant
+# Nested Conditional Home Assistant
 
-A LangGraph pipeline for a home assistant that routes a homeowner's
-question through two layers of classification instead of one, so the
-system narrows down step by step — top-level category first, then a
-more specific subtype — before retrieving the right context and
-answering.
+A smart home-help chatbot that sorts questions in **two steps** instead of one, so it always finds the right manual or info before answering.
 
-## Business context
+## What it does
 
-Same home assistant concept, but now with two decision layers instead
-of one — because a single classification is often too coarse. A
-question tagged "appliance" could be about a kitchen appliance,
-laundry machine, or HVAC system, and each needs a different manual. A
-question tagged "insurance" could be a coverage question
-(informational) or an active claim (needs a different, more careful
-response tone). Nesting the routing means the system narrows down step
-by step instead of guessing everything in one shot.
+Imagine a homeowner asks a question. Instead of guessing the answer right away, the system:
 
-## Pipeline design
+1. First figures out the **general topic** — is this about an appliance, insurance, or something else?
+2. Then, if needed, figures out the **specific subtype** — for example, which appliance, or what kind of insurance question?
+3. Looks up the right document for that exact topic.
+4. Writes a clear answer, using a more careful tone if it's a real insurance claim.
 
-**Graph input (`START`):** the conversation so far (`messages`) plus
-`household_type` (apartment / house / rental). The latest human message
-is what gets classified at each routing step.
+This two-step sorting means fewer wrong or vague answers.
 
-**Graph output (`END`):** one AI message appended to `messages`,
-generated after the query has been routed to the correct branch,
-context retrieved, and (for active insurance claims) an escalation
-flag applied to adjust response tone.
+## How the question gets sorted
 
-The graph has two levels of routing. Level 1 splits into three
-top-level categories (`appliance`, `insurance`, `general`). Two of
-those three — `appliance` and `insurance` — have a second classifier
-that narrows further before retrieval happens. All branches converge
-on a single `response_node` before `END`.
+**Step 1 — Big category** (3 options):
+- Appliance
+- Insurance
+- General (no filing needed)
 
-### Shared State
+**Step 2 — Only for Appliance or Insurance:**
 
-- `messages` — conversation history
-- `household_type` — apartment / house / rental
-- `query_type` — level-1 classification: `appliance`, `insurance`, or `general`
-- `appliance_subtype` — level-2 classification (only set if appliance): `kitchen`, `laundry`, `hvac`
-- `insurance_subtype` — level-2 classification (only set if insurance): `coverage_question`, `active_claim`
-- `retrieved_context` — pulled document chunks or marker
+If it's an **appliance** question, the system narrows down to:
+- Kitchen (fridge, oven, dishwasher)
+- Laundry (washer/dryer)
+- HVAC (heating/cooling)
 
-### Classification (1 node + router)
+If it's an **insurance** question, the system narrows down to:
+- Just asking what's covered (informational)
+- An active claim (something happened and needs real help)
 
-1. **classifier_node** — decides the top-level category.
-   - **In:** the homeowner's latest message.
-   - **Out:** the query's top-level type — one of appliance, insurance,
-     or general.
+**General** questions skip straight to an answer — no manual lookup needed.
 
-**Router `route_level1`**
-- `appliance` → `appliance_classifier_node`
-- `insurance` → `insurance_classifier_node`
-- `general` → `general_node`
+## What happens after sorting
 
-### Branch 1 — Appliance (3 nodes + classifier + router)
+- For appliance and insurance topics, the system searches the right manual or policy document and pulls out the most relevant passages.
+- For an active insurance claim, it also flags the conversation so the final answer is extra careful and step-by-step, not casual.
+- Every path — appliance, insurance, or general — ends up at the same final step, which writes the answer using whatever information was found.
 
-Only runs if `query_type == "appliance"`.
+## What information the system keeps track of
 
-1. **appliance_classifier_node** — narrows down which appliance
-   manual applies.
-   - **In:** the homeowner's latest message.
-   - **Out:** the appliance subtype — one of kitchen, laundry, or
-     hvac.
-2. **kitchen_rag_node** — retrieves from kitchen appliance manuals
-   (fridge, oven, dishwasher).
-   - **In:** the homeowner's latest message.
-   - **Out:** retrieved passages, stored as the context to answer
-     from.
-3. **laundry_rag_node** — retrieves from washer/dryer manuals.
-   - **In:** the homeowner's latest message.
-   - **Out:** retrieved passages, stored as the context to answer
-     from.
-4. **hvac_rag_node** — retrieves from the HVAC system manual.
-   - **In:** the homeowner's latest message.
-   - **Out:** retrieved passages, stored as the context to answer
-     from.
+- The conversation so far
+- Whether the home is an apartment, house, or rental
+- Which big category the question falls into
+- Which appliance subtype (if relevant)
+- Which insurance subtype (if relevant)
+- The retrieved manual/document passages
+- Whether this needs extra-careful claim handling
 
-**Router `route_appliance`**
-- `kitchen` → `kitchen_rag_node`
-- `laundry` → `laundry_rag_node`
-- `hvac` → `hvac_rag_node`
+## How the document lookup works
 
-### Branch 2 — Insurance (2 nodes + classifier + router)
+- Manuals and the policy document are loaded page by page, so page numbers can be mentioned in the answer (like "see page 5 of your manual").
+- Documents are split into small chunks (about 800 characters, slightly overlapping) so the search can find the most relevant bits.
+- Each chunk is turned into a searchable format using a small embedding model.
+- The top 4 most relevant chunks are pulled in for each question.
+- There are 4 source documents total: kitchen manual, laundry manual, HVAC manual, and insurance policy — the insurance ones share the same policy document.
 
-Only runs if `query_type == "insurance"`.
-
-1. **insurance_classifier_node** — determines if this is a general
-   coverage question or an active claim situation, since these need
-   very different response handling.
-   - **In:** the homeowner's latest message.
-   - **Out:** the insurance subtype — coverage_question (asking what's
-     covered) or active_claim (something already happened and needs
-     to be filed or tracked).
-2. **insurance_rag_node** — retrieves relevant policy passages for an
-   informational answer.
-   - **In:** the homeowner's latest message.
-   - **Out:** retrieved passages, stored as the context to answer
-     from.
-3. **claim_escalation_node** — retrieves the same kind of policy
-   passages, and additionally marks the conversation as needing
-   careful, step-by-step claim-filing guidance rather than a
-   conversational answer.
-   - **In:** the homeowner's latest message.
-   - **Out:** retrieved passages, stored as the context to answer
-     from, plus a flag marking the conversation as needing claim
-     guidance.
-
-**Router `route_insurance`**
-- `coverage_question` → `insurance_rag_node`
-- `active_claim` → `claim_escalation_node`
-
-### Branch 3 — General (1 node)
-
-Only runs if `query_type == "general"`.
-
-1. **general_node** — does no retrieval; the model answers from its
-   own general knowledge.
-   - **In:** the homeowner's latest message.
-   - **Out:** the context field set to a marker showing no retrieval
-     was needed.
-
-### Convergence (1 node)
-
-1. **response_node** — generates the final answer.
-   - **In:** the retrieved context (or the no-retrieval marker), the
-     household type, and the claim-guidance flag if set.
-   - **Out:** the final AI message, appended to the conversation. If
-     the claim-guidance flag is set, the answer uses a careful,
-     step-by-step tone instead of a conversational one.
-
-## Retrieval
-
-Each RAG node (`kitchen_rag_node`, `laundry_rag_node`, `hvac_rag_node`,
-`insurance_rag_node`, `claim_escalation_node`) retrieves from its own
-source document through the same pipeline:
-
-- **PDF loading:** `PyPDFLoader` (`langchain_community.document_loaders`),
-  which returns one `Document` per page with page-number metadata
-  (`page_label`) attached — used instead of raw `pypdf.PdfReader` so
-  that page numbers survive chunking and can be cited in the final
-  answer. `.txt` sources are wrapped in a single `Document` for the
-  same interface.
-- **Embedding model:** `sentence-transformers/all-MiniLM-L6-v2` via
-  `HuggingFaceEmbeddings`.
-- **Vector store:** FAISS, one index built per source document
-  (kitchen manual, laundry manual, HVAC manual, insurance policy doc —
-  four indexes total; `insurance_rag_node` and `claim_escalation_node`
-  share the same policy index).
-- **Chunking:** `RecursiveCharacterTextSplitter.split_documents`, chunk
-  size 800, chunk overlap 100 — splitting `Document` objects (not raw
-  text) so each chunk keeps its source page metadata.
-- **Retriever `k`:** 4 chunks returned per query.
-- **Context formatting:** `app.loaders.format_context` tags each
-  retrieved chunk with its source page, e.g. `[page 5] ...`, before it
-  reaches `response_node`. The response prompt tells the model it may
-  cite page numbers naturally in prose (e.g. "see page 5 of your
-  manual") but not copy the bracket tags verbatim.
-
-**Source documents** live under `data/manuals/`:
-
-- `data/manuals/kitchen.pdf`
-- `data/manuals/laundry.pdf`
-- `data/manuals/hvac.pdf`
-- `data/manuals/policy.pdf`
-
-These paths, along with chunk size/overlap and `k`, are configurable
-values in `app/config.py`, not hardcoded in node code.
-
-```mermaid
-flowchart TB
-    START([START])
-
-    START --> L1[classifier_node]
-
-    L1 --> A1[appliance_classifier_node]
-    L1 --> I1[insurance_classifier_node]
-    L1 --> G1[general_node]
-
-    A1 --> AK[kitchen_rag_node]
-    A1 --> AL[laundry_rag_node]
-    A1 --> AH[hvac_rag_node]
-
-    I1 --> IR[insurance_rag_node]
-    I1 --> IC[claim_escalation_node]
-
-    AK --> R[response_node]
-    AL --> R
-    AH --> R
-    IR --> R
-    IC --> R
-    G1 --> R
-
-    R --> END([END])
+Source files:
+```
+data/manuals/kitchen.pdf
+data/manuals/laundry.pdf
+data/manuals/hvac.pdf
+data/manuals/policy.pdf
 ```
 
-## Graph input
+## Example
 
-```python
-initial_state = {
-    "household_type": "house",
-    "messages": [("human", "My dryer stopped heating up, what should I check?")]
-}
-final_state = app.invoke(initial_state)
-```
+**You ask:**
+> "My dryer stopped heating up, what should I check?"
 
-## Graph output (`final_state["messages"][-1]`)
+**It answers:**
+> "For a house resident: a dryer that runs but doesn't heat is usually caused by a tripped thermal fuse, a clogged lint vent, or a faulty heating element. Start by cleaning the lint trap and vent, then check the thermal fuse — replace it if it's blown."
 
-```python
-("ai", "For a house resident: a dryer that runs but doesn't heat is usually caused by a tripped thermal fuse, a clogged lint vent restricting airflow, or a faulty heating element. Start by checking and cleaning the lint trap and exhaust vent, then check the thermal fuse per your model's manual — if it's blown, it needs replacing before the dryer will heat again.")
-```
+## Project checklist
 
-## Status
-
-- [x] Project scaffolding (`pyproject.toml`, `.python-version`, `.gitignore`)
-- [x] `.env` / `.env.example` — API key configuration
-- [x] `app/config.py` — settings loaded via `pydantic-settings`; also holds the file paths for each of the six retrieval sources (kitchen/laundry/hvac manuals, insurance policy doc) instead of hardcoding them in node code
-- [x] `app/loaders.py` — loads each source document via `PyPDFLoader` (preserving page metadata), splits it with `RecursiveCharacterTextSplitter.split_documents` (chunk size 800, overlap 100), embeds chunks with `sentence-transformers/all-MiniLM-L6-v2` via `HuggingFaceEmbeddings`, builds a FAISS index, and returns a retriever with `k=4` — one retriever per document, values sourced from `app/config.py`; also exposes `format_context` (tags retrieved chunks with `[page N]`) and `make_rag_node` (shared factory: retriever → node function, with an optional `extra_fields` dict for nodes like `claim_escalation_node` that also set a flag) (see [Retrieval](#retrieval))
-- [x] `app/state.py` — shared graph state model
-- [x] `app/classifiers.py` — `make_classifier_node(schema, field_name, system_instruction)`, a shared factory used by all three classifier nodes (level-1, appliance, insurance) so the structured-output invoke/extract/return boilerplate lives in one place; each caller still owns its own pydantic schema and system instruction
-- [x] `app/nodes/classifier.py` — level-1 classifier node, using structured output (not string-contains parsing) so a bad parse can't cascade into the wrong level-2 classifier
-- [x] `app/nodes/appliance.py` — appliance classifier + kitchen/laundry/hvac RAG nodes (built via `make_rag_node`), each with its own retriever from `app/loaders.py`
-- [x] `app/nodes/insurance.py` — insurance classifier + coverage/claim-escalation RAG nodes (built via `make_rag_node`; the claim one passes `extra_fields={"needs_claim_guidance": True}`), both sharing the same policy retriever from `app/loaders.py`
-- [x] `app/nodes/general.py` — general node
-- [x] `app/nodes/response.py` — final response node
-- [x] `app/graph.py` — builds and compiles the nested-conditional `StateGraph`
-- [x] `app/main.py` — non-interactive entrypoint (`python -m app.main <input>`), not a blocking CLI `input()` loop
-- [x] `sample_output/` — pre-generated results covering each of the six leaf branches (`kitchen.json`, `laundry.json`, `hvac.json`, `insurance_coverage_question.json`, `insurance_active_claim.json`, `general.json`); no separate `sample_data/` since the real source docs already live in `data/manuals/`
-- [x] `app/ui.py` — Streamlit chatbot UI: sidebar `household_type` selector, multi-turn chat backed by `st.session_state`, graph built once via `st.cache_resource`
+- [ ] Basic project setup (config files, `.gitignore`, etc.)
+- [ ] `.env` file for API key
+- [ ] Settings file with paths to all manuals/policy doc
+- [ ] Document loader (loads PDFs, splits into chunks, builds searchable index, tags page numbers)
+- [ ] Shared state definition (tracks everything the conversation needs)
+- [ ] Shared classifier builder (reused by all 3 sorting steps)
+- [ ] Step 1 sorter (decides: appliance / insurance / general)
+- [ ] Appliance sorter + 3 lookup nodes (kitchen, laundry, HVAC)
+- [ ] Insurance sorter + 2 lookup nodes (coverage question, active claim)
+- [ ] General-question node (no lookup needed)
+- [ ] Final answer-writing node
+- [ ] Graph that connects everything together
+- [ ] Simple command-line way to run it
+- [ ] Example outputs for all 6 possible paths
+- [ ] Chat-based web interface (with a dropdown for apartment/house/rental and a "clear conversation" button)
 
 ## Setup
 
-Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/).
+Needs Python 3.13+ and `uv`.
 
 ```bash
 uv sync
 cp .env.example .env
-# then fill in your API key in .env
+# then add your API key to .env
 ```
 
-## Run
+## Running it
 
+**From the command line:**
 ```bash
 uv run python -m app.main "My dryer stopped heating up, what should I check?" --household-type house
 ```
+Each answer gets saved to a file under `output/run_<timestamp>/result.json`.
 
-Each run appends the AI response to the conversation state, prints the
-final answer, and persists the full final state as JSON under
-`output/run_<timestamp>/result.json`, following the same convention as
-the `recipe-parallel-graph` project.
-
-## Run the chatbot UI
-
+**As a chat app:**
 ```bash
 uv run python -m streamlit run app/ui.py
 ```
+⚠️ Must be run exactly as `python -m streamlit`, not just `streamlit`, so the app can find its own files correctly.
 
-Must be run as `python -m streamlit`, not the bare `streamlit` command,
-so the app is invoked from the project root and `app` resolves as a
-package (Streamlit puts the script's own directory on `sys.path`, not
-the invocation cwd).
-
-The UI has a sidebar dropdown for `household_type` (apartment / house /
-rental) and a chat window that keeps the full conversation history in
-`st.session_state`, so follow-up questions carry prior turns the same
-way `messages` accumulates in the graph. A "Clear conversation" button
-resets the session. The first load is slower than subsequent ones,
-since all four FAISS indexes are built from the sample PDFs at import
-time.
+The chat app has a dropdown to pick apartment/house/rental, remembers your full conversation, and has a "Clear conversation" button. The very first time you open it will be a bit slow, since it has to build the search indexes from the sample PDFs.
