@@ -132,15 +132,26 @@ cp .env.example .env
 
 ## Running it
 
-Run
+**From the command line:**
+
+```bash
 uv run python -m app.main "My dryer stopped heating up, what should I check?" --household-type house
-Each run appends the AI response to the conversation state, prints the final answer, and persists the full final state as JSON under output/run_<timestamp>/result.json, following the same convention as the recipe-parallel-graph project.
+```
 
-Run the chatbot UI
+Each run appends the AI response to the conversation state, prints the final answer, and persists the full final state as JSON under `output/run_<timestamp>/result.json`, following the same convention as the `recipe-parallel-graph` project.
+
+**As a chatbot UI:**
+
+```bash
 uv run python -m streamlit run app/ui.py
-Must be run as python -m streamlit, not the bare streamlit command, so the app is invoked from the project root and app resolves as a package (Streamlit puts the script's own directory on sys.path, not the invocation cwd).
+```
 
-The UI has a sidebar dropdown for household_type (apartment / house / rental) and a chat window that keeps the full conversation history in st.session_state, so follow-up questions carry prior turns the same way messages accumulates in the graph. A "Clear conversation" button resets the session. The first load is slower than subsequent ones, since all four FAISS indexes are built from the sample PDFs at import time.
+> ⚠️ Must be run as `python -m streamlit`, not the bare `streamlit` command, so the app is invoked from the project root and `app` resolves as a package (Streamlit puts the script's own directory on `sys.path`, not the invocation cwd).
 
+The UI has a sidebar dropdown for `household_type` (apartment / house / rental) and a chat window that keeps the full conversation history in `st.session_state`, so follow-up questions carry prior turns the same way `messages` accumulates in the graph. A **"Clear conversation"** button resets the session. The first load is slower than subsequent ones, since all four FAISS indexes are built from the sample PDFs at import time.
+
+## About
+
+A LangGraph pipeline for a home assistant with two-level nested conditional routing — appliance/insurance/general, then subtype-specific classifiers — before RAG retrieval from FAISS-indexed manuals/policy docs and a tone-appropriate LLM answer. Includes a CLI entrypoint and a Streamlit chatbot UI.
 About
 A LangGraph pipeline for a home assistant with two-level nested conditional routing — appliance/insurance/general, then subtype-specific classifiers — before RAG retrieval from FAISS-indexed manuals/policy docs and a tone-appropriate LLM answer. Includes a CLI entrypoint and a Streamlit chatbot UI.
