@@ -13,6 +13,35 @@ Imagine a homeowner asks a question. Instead of guessing the answer right away, 
 
 This two-step sorting means fewer wrong or vague answers.
 
+## Flowchart
+
+```mermaid
+flowchart TD
+    A[Homeowner question] --> B{What type of question?}
+
+    B -->|Appliance| C{Which appliance?}
+    B -->|Insurance| D{Coverage or active claim?}
+    B -->|General| E[Answer from general knowledge]
+
+    C -->|Kitchen| F[Look up kitchen manual]
+    C -->|Laundry| G[Look up laundry manual]
+    C -->|HVAC| H[Look up HVAC manual]
+
+    D -->|Coverage question| I[Look up policy document]
+    D -->|Active claim| J[Look up policy + flag for careful tone]
+
+    E --> K[Write final answer]
+    F --> K
+    G --> K
+    H --> K
+    I --> K
+    J --> K
+
+    K --> L[Answer sent to homeowner]
+```
+
+*(This renders automatically as a diagram on GitHub — no extra tools needed.)*
+
 ## How the question gets sorted
 
 **Step 1 — Big category** (3 options):
@@ -103,16 +132,15 @@ cp .env.example .env
 
 ## Running it
 
-**From the command line:**
-```bash
+Run
 uv run python -m app.main "My dryer stopped heating up, what should I check?" --household-type house
-```
-Each answer gets saved to a file under `output/run_<timestamp>/result.json`.
+Each run appends the AI response to the conversation state, prints the final answer, and persists the full final state as JSON under output/run_<timestamp>/result.json, following the same convention as the recipe-parallel-graph project.
 
-**As a chat app:**
-```bash
+Run the chatbot UI
 uv run python -m streamlit run app/ui.py
-```
-⚠️ Must be run exactly as `python -m streamlit`, not just `streamlit`, so the app can find its own files correctly.
+Must be run as python -m streamlit, not the bare streamlit command, so the app is invoked from the project root and app resolves as a package (Streamlit puts the script's own directory on sys.path, not the invocation cwd).
 
-The chat app has a dropdown to pick apartment/house/rental, remembers your full conversation, and has a "Clear conversation" button. The very first time you open it will be a bit slow, since it has to build the search indexes from the sample PDFs.
+The UI has a sidebar dropdown for household_type (apartment / house / rental) and a chat window that keeps the full conversation history in st.session_state, so follow-up questions carry prior turns the same way messages accumulates in the graph. A "Clear conversation" button resets the session. The first load is slower than subsequent ones, since all four FAISS indexes are built from the sample PDFs at import time.
+
+About
+A LangGraph pipeline for a home assistant with two-level nested conditional routing — appliance/insurance/general, then subtype-specific classifiers — before RAG retrieval from FAISS-indexed manuals/policy docs and a tone-appropriate LLM answer. Includes a CLI entrypoint and a Streamlit chatbot UI.
